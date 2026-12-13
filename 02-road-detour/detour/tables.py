@@ -48,10 +48,14 @@ def main():
     R, B = r["runs"], r["runs"]["base"]
     jobs = {(*j["a"]["at"], *j["b"]["at"]): j for j in json.loads((HERE / "routes.json").read_text())} if (HERE / "routes.json").exists() else {}
     out = [f"# 測った表(`detour/tables.py` が書いた。手で直さない)\n\nOpenStreetMap のデータの時刻: {r['stamp']}。車で走れる道(行きと帰りを別の線で数えた所もある): {r['road_km']:,} km。\n© OpenStreetMap contributors(ODbL 1.0)\n"]
-    more = HEAD + ["農道・林道を入れると", "閉鎖中の道も通ると", "車の乗れるフェリーで"]
+    more = HEAD + ["農道・林道を入れると", "閉鎖中の道も通ると", "フェリー(車が乗れると書いてあるもの)で"]
     for lim in (10, 5, 20):
         for w, t in (("all", "全部の組"), ("land", "海をまたがない組")):
             out += [f"## A. 集落、直線 {lim} km 以内、{t}: 道が長い順\n", table(more, rows(B["A"][f"{lim} km road {w}"], 20, jobs))]
+            if (lim, w) == (10, "all") and jobs and (HERE / "named.json").exists():
+                first, pair = (jobs[(*p["a"]["at"], *p["b"]["at"])] for p in (B["A"]["10 km road all"][0], B["A"]["10 km ratio all"][1]))
+                near = json.loads((HERE / "named.json").read_text())["鬼池-口之津"]["ferries"]["road"]
+                out += [f"注: さいごの列は「車が乗れる」と書いてある航路だけを使う。鬼池 ― 口之津の航路(way 411009793)には、OpenStreetMap で車のことが何も書いていない。だからこの列では使わず、島原 ― 熊本の船で回る道になる: 1位の組は {first['km']['ferries']} km、鬼池 ― 口之津(直線 {pair['air']} km の組)は {pair['km']['ferries']} km。車が不可と書いていない航路を全部使うと、鬼池 ― 口之津は {near} km(下の「名前を決めて測った組」の表)。\n"]
     for w, t in (("all", "全部の組"), ("land", "海をまたがない組")):
         out += [f"## A. 集落、直線 2〜10 km、{t}: 倍率の順\n", table(HEAD, rows(B["A"][f"10 km ratio {w}"], 10))]
     for lim, t in ((20, "直線 20 km 以内"), (10, "直線 10 km 以内"), (30, "直線 30 km 以内"), (1000, "直線の制限なし")):
