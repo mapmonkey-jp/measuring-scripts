@@ -5,6 +5,7 @@
 """The road itself for the top pairs of result.json: where it runs, on which roads, and what the same trip would be if more roads were open.
     uv run routes.py              # -> routes.json (about half an hour: every route is found on the whole network)
     uv run routes.py named        # -> named.json: ports, 知床, and comparisons from 東京駅 (NAMED)
+    uv run routes.py closed       # -> routes-closed.json: table B's top 10 by ratio without graph.CLOSED and graph.UNCONFIRMED (after measure.py "all-year closures and unconfirmed roads")
 For each pair: the route under the basic rules, and its length when tracks, closed and private roads, or everything (foot paths excepted) may be used, and
 with car ferries. A pair whose length falls when one closed road opens is a pair whose short way exists and is shut."""
 import json
@@ -53,6 +54,40 @@ def named():
                                      line=np.round(np.column_stack([best[0][keep], best[1][keep]]), 5).tolist())
             print(label, n, v["air"], v["road"], v["ratio"], v["moved"], flush=True)
         (HERE / "named.json").write_text(json.dumps(out, ensure_ascii=False))
+
+
+def closed(top=10):
+    """The run "all-year closures and unconfirmed roads" of measure.py: the roads of the first `top` pairs of table B by ratio, and 檜枝岐村役場-片品村役場 (NAMED)
+    under the basic rules, without CLOSED, and without CLOSED and UNCONFIRMED; and the first pair of the basic run's table A within 20 km by road
+    (大分市 佐賀関 - 愛媛県伊方町) under the basic rules and with CUT -> routes-closed.json
+    {"B 1000 km ratio all": [pair of result.json with "line", "roads"], "named": {"basic" | "closed" | "closed and unconfirmed": route},
+     "A 20 km road all #1": {"basic" | "cut": route}}."""
+    r = read.roads()
+    runs = json.loads((HERE / "result.json").read_text())["runs"]
+    out = {"B 1000 km ratio all": runs[RUN]["B"]["1000 km ratio all"][:top], "named": {}, "A 20 km road all #1": {}}
+    hoyo = runs["base"]["A"]["20 km road all"][0]
+    for label, rules in (("basic", {}), ("closed", dict(closed=True)), ("closed and unconfirmed", dict(closed=True, unconfirmed=True)), ("cut", dict(cut=True))):
+        net = Network(r, **rules)
+        todo = ([] if label == "cut" else [(PAIR, NAMED[PAIR])]) + ([(n, (p["a"]["at"], p["b"]["at"])) for n, p in enumerate(out["B 1000 km ratio all"])] if label == "closed and unconfirmed" else []) \
+            + ([("hoyo", (hoyo["a"]["at"], hoyo["b"]["at"]))] if label in ("basic", "cut") else [])
+        for n, (p, q) in todo:
+            (i, k), off = net.snap(np.array([p[0], q[0]]), np.array([p[1], q[1]]))
+            x, y, way, m = min((net.route(int(a), int(b)) for a, b in ((i, k), (k, i))), key=lambda v: v[3])
+            keep = thin(x, y, 15.0)
+            v = dict(air=round(float(metres(net.lon[i], net.lat[i], net.lon[k], net.lat[k])) / 1000, 2), road=round(m / 1000, 1), line=np.round(np.column_stack([x[keep], y[keep]]), 5).tolist(),
+                     roads=describe(r, x, y, way))
+            if n == PAIR:
+                out["named"][label] = dict(v, ratio=round(m / 1000 / v["air"], 2), moved=[round(float(d)) for d in off])
+            elif n == "hoyo":
+                out["A 20 km road all #1"][label] = dict(v, road=round(m / 1000, 2), pair=f"{hoyo['a']['town']} - {hoyo['b']['town']}")
+            else:
+                assert abs(v["road"] - out["B 1000 km ratio all"][n]["road"]) < 0.25, (n, v["road"])      # the whole network and the simplified one agree
+                out["B 1000 km ratio all"][n].update(line=v["line"], roads=v["roads"])
+            print(label, n, v["air"], v["road"], flush=True)
+    (HERE / "routes-closed.json").write_text(json.dumps(out, ensure_ascii=False))
+
+
+PAIR, RUN = "檜枝岐村役場-片品村役場", "all-year closures and unconfirmed roads"
 
 
 def thin(x, y, tol):
@@ -126,4 +161,4 @@ def main():
 
 
 if __name__ == "__main__":
-    named() if sys.argv[1:] == ["named"] else main()
+    named() if sys.argv[1:] == ["named"] else closed() if sys.argv[1:] == ["closed"] else main()

@@ -15,6 +15,32 @@ from read import FERRY, SERVICE, TRACK, metres
 W = {c: i for i, c in enumerate(["id", "cls", "may", "oneway", "narrow", "paved", "rindo", "cold", "tunnel", "toll", "name", "ref"])}
 LEAST = 5000.0                   # metres of road: a smaller piece of network is a yard, not a place
 REACH = 1500.0                   # metres from a place to its road
+# Roads that an official list names as closed all year and that OpenStreetMap does not mark (read 2026-12-16): the OpenStreetMap ways of each.
+# Rule closed=True leaves them out. 栃木県道350号: the whole of it from where it leaves 県道249 (139.54455, 36.91321) to way 892348294, which
+# crosses the prefecture border; the list's PDF: 延長 10,400 m, 全面通行止, 平成30年7月29日 9:00 から, 路肩崩落, 解除予定 未定.
+CLOSED = {
+    "栃木県道350号 栗山舘岩線, 日光市川俣 (馬坂林道 分岐) から 福島県境まで, 通年通行止め中: 栃木県 日光土木事務所, https://www.pref.tochigi.lg.jp/h53/kiseikukan.html, "
+    "「令和8(2026)年12月1日更新」の一覧の5行目":
+        [191081164, 191081174, 191081176, 892348293, 191081175, 191081173, 191081171, 892348299, 191081166, 892348298, 892348297, 191081165, 892348296, 892348294],
+}
+# Roads that OpenStreetMap shows open, that no official notice confirms can be driven, and that every report found says a car cannot pass (read 2026-12-16).
+# Rule unconfirmed=True leaves them out. They are not called closed: no official list names them.
+UNCONFIRMED = {
+    "安ヶ森林道 and 林道安ヶ森線, 日光市栗山 - 南会津町 (安ヶ森峠), 15.0 km: manager 日光市栗山行政センター, status given nowhere (栃木県 https://www.pref.tochigi.lg.jp/h53/toiawase_o.html); "
+    "reports: collapses 2014-2017 and 2022 「四輪車通行を考えると10数箇所の修繕が必要」, 2023 「廃道まっしぐら」, 2024 only off-road motorbikes "
+    "(https://www.rindo21.com/kanto/totigi_kuriyama/hukusima_totigi_masusawayasugamori/), 2025-06-06 「ここで通行止め」 on the 栃木 side (acchidayo.com, 栃木の峠 #43)":
+        [107523157, 107523294, 107523717, 107524089, 107526853, 107528055, 107528362, 215086181, 215086201, 215086222, 215086226, 215086252, 215086260, 215086262, 215086308,
+         215086378, 215086392, 924226110, 924226111],
+}
+# A closure of part of a way, read 2026-12-16 at 日本道路交通情報センター (https://www.jartic.or.jp/): the road points of OpenStreetMap (lon, lat of the data of
+# 12 December 2026) within 25 m of the closed stretch. Rule cut=True makes them stops, as a barrier is. Only the points are here, no data of the source.
+CUT = {
+    "県道635号 佐賀関循環線, 大分市佐賀関漁港付近, about 0.3 km, 「災害」, 通行止 (日本道路交通情報センター, 2026-12-16)":
+        [[131.8769145, 33.2458114], [131.8769468, 33.2459292], [131.8769512, 33.2461422], [131.8771685, 33.2460235], [131.8774159, 33.2461287], [131.8775335, 33.2464502],
+         [131.877624, 33.2461712], [131.8783258, 33.2462519], [131.8787338, 33.2462109], [131.8788207, 33.2461981], [131.8789038, 33.2461829], [131.8792324, 33.2460713],
+         [131.8800342, 33.2457644], [131.8801366, 33.245774], [131.8801617, 33.2457764], [131.8802175, 33.2458152], [131.8804258, 33.2459601], [131.8804339, 33.2459652],
+         [131.880589, 33.2460623]],
+}
 
 
 @nb.njit(cache=True)
@@ -193,9 +219,11 @@ def zorder(lon, lat):
 class Network:
     """Rules (the first value is the basic one): track None | "paved" | "all"; private False | True (ignore who may pass); gates True (open) | False;
     winter False | True (closed where the map says so); rindo True | False (leave out what is named 林道); service True | False; oneway True | False;
-    ferry None | "yes" (only where a car is written) | "all" (also where nothing is written)."""
+    ferry None | "yes" (only where a car is written) | "all" (also where nothing is written); closed False | True (leave out the roads of CLOSED);
+    unconfirmed False | True (leave out the roads of UNCONFIRMED); cut False | True (the points of CUT stop a car)."""
 
-    def __init__(self, r, track=None, private=False, gates=True, winter=False, rindo=True, service=True, oneway=True, ferry=None):
+    def __init__(self, r, track=None, private=False, gates=True, winter=False, rindo=True, service=True, oneway=True, ferry=None, closed=False, unconfirmed=False,
+                 cut=False):
         w = r["way"]
         c = {k: w[:, i] for k, i in W.items()}
         ok = (c["cls"] < TRACK) & ((c["cls"] != SERVICE) | ((c["narrow"] == 0) & service))
@@ -209,6 +237,11 @@ class Network:
             ok &= c["cold"] == 0
         if not rindo:
             ok &= c["rindo"] == 0
+        for on, table in ((closed, CLOSED), (unconfirmed, UNCONFIRMED)):
+            if on:
+                shut = np.isin(c["id"], [i for ids in table.values() for i in ids])
+                assert shut.sum() == sum(len(ids) for ids in table.values()), "a way of CLOSED or UNCONFIRMED is not in the data"
+                ok &= ~shut
         # points -> directed edges
         start, node = r["start"], r["node"]
         way = np.repeat(np.arange(len(w)), np.diff(start))
@@ -219,6 +252,12 @@ class Network:
         g = r["gate"]
         stop = np.zeros(len(r["lon"]), bool)
         stop[g[(g[:, 1] == 1) | (not private) & (g[:, 1] == 3) | (not gates) & (g[:, 1] == 2) | bool(winter) & (g[:, 2] == 1), 0]] = True
+        if cut:
+            want = [p for pts in CUT.values() for p in pts]
+            key = lambda x, y: np.round(np.asarray(x) * 1e7).astype(np.int64) * 10 ** 10 + np.round(np.asarray(y) * 1e7).astype(np.int64)   # noqa: E731
+            hit = np.isin(key(r["lon"], r["lat"]), key([p[0] for p in want], [p[1] for p in want]))
+            assert hit.sum() >= len(want), "a point of CUT is not a road point of the data"
+            stop[hit] = True
         ok = ~stop[a] & ~stop[b] & (a != b)
         a, b, way = a[ok], b[ok], way[ok]
         used, inv = np.unique(np.concatenate([a, b]), return_inverse=True)

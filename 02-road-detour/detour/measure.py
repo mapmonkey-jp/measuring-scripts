@@ -25,7 +25,8 @@ RUNS = {
     "base": {}, "ferry where a car is written": dict(ferry="yes"), "ferry, all not closed to cars": dict(ferry="all"),
     "paved tracks": dict(track="paved"), "all tracks": dict(track="all"), "private and closed roads": dict(private=True),
     "gates closed": dict(gates=False), "winter closures": dict(winter=True), "no 林道": dict(rindo=False), "no service roads": dict(service=False),
-    "one-way ignored": dict(oneway=False),
+    "one-way ignored": dict(oneway=False), "all-year closures": dict(closed=True),
+    "all-year closures and unconfirmed roads": dict(closed=True, unconfirmed=True),
 }
 PEOPLE = {"1 or more people": 1, "50 or more people": 50, "100 or more people": 100}
 
